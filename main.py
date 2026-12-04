@@ -6,7 +6,7 @@ import logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 log = logging.getLogger(__name__)
 
-# session_id -> {"tv": ws, "installer": ws}
+# session_id -> {"tv": ws, "installer": ws, "tv_buf": [bytes, ...]}
 sessions: dict = {}
 
 
@@ -25,8 +25,17 @@ async def handler(websocket):
     other = "installer" if role == "tv" else "tv"
     log.info(f"[{session_id}] {role} connected")
 
-    sessions.setdefault(session_id, {})
+    sessions.setdefault(session_id, {"tv_buf": []})
     sessions[session_id][role] = websocket
+
+    # If installer just arrived, flush buffered TV messages (ADB daemon CNXN)
+    if role == "installer":
+        for msg in sessions[session_id]["tv_buf"]:
+            try:
+                await websocket.send(msg)
+            except Exception:
+                pass
+        sessions[session_id]["tv_buf"].clear()
 
     try:
         async for message in websocket:
@@ -36,11 +45,17 @@ async def handler(websocket):
                     await peer.send(message)
                 except Exception:
                     pass
+            elif role == "tv":
+                # Installer not connected yet — buffer first message (ADB CNXN)
+                buf = sessions[session_id]["tv_buf"]
+                if len(buf) == 0:
+                    buf.append(message)
     except websockets.exceptions.ConnectionClosed:
         pass
     finally:
         sessions.get(session_id, {}).pop(role, None)
-        if not sessions.get(session_id):
+        if not sessions.get(session_id, {}).get("tv") and \
+           not sessions.get(session_id, {}).get("installer"):
             sessions.pop(session_id, None)
         log.info(f"[{session_id}] {role} disconnected")
 
