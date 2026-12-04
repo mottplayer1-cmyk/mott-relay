@@ -12,8 +12,31 @@ log = logging.getLogger(__name__)
 sessions: dict = {}
 
 
+APK_PATH = os.path.join(os.path.dirname(__file__), "MottConnect.apk")
+_apk_cache: bytes | None = None
+
+def _load_apk() -> bytes | None:
+    global _apk_cache
+    if _apk_cache is None and os.path.exists(APK_PATH):
+        with open(APK_PATH, "rb") as f:
+            _apk_cache = f.read()
+    return _apk_cache
+
+
 async def process_request(path, headers):
-    """HTTP GET /status/SESSIONID  →  {"tv":bool,"installer":bool,"tv_cnxn_seen":bool}"""
+    """HTTP GET /status/SESSIONID  →  JSON
+       HTTP GET /apk               →  MottConnect.apk"""
+    if path in ("/apk", "/MottConnect.apk", "/apk/"):
+        apk = _load_apk()
+        if apk is None:
+            return http.HTTPStatus.NOT_FOUND, [], b"APK not found"
+        return http.HTTPStatus.OK, [
+            ("Content-Type",                "application/vnd.android.package-archive"),
+            ("Content-Disposition",         'attachment; filename="MottConnect.apk"'),
+            ("Content-Length",              str(len(apk))),
+            ("Access-Control-Allow-Origin", "*"),
+        ], apk
+
     if path.startswith("/status/"):
         parts = path.strip("/").split("/")
         if len(parts) == 2:
